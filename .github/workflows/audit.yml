@@ -23,7 +23,19 @@ jobs:
       - name: Audit and fix
         id: audit_run
         run: |
-          cargo audit fix | tee audit_output.txt || true
+          set -o pipefail
+          # 非门禁报告位（B类整改）：有 advisory 时 warning+summary 并走 PR 流程；
+          # 工具失败且无 advisory 输出时红。绿不代表无漏洞。
+          if cargo audit fix | tee audit_output.txt; then
+            echo "cargo audit: clean"
+          elif grep -q "RUSTSEC-" audit_output.txt; then
+            echo "::warning::cargo audit 发现 advisory（非门禁报告位，见 PR/summary）"
+            echo "### cargo audit: 发现 advisory（非门禁报告位）" >> "$GITHUB_STEP_SUMMARY"
+            grep -o "RUSTSEC-[0-9]*-[0-9]*" audit_output.txt | sort -u >> "$GITHUB_STEP_SUMMARY" || true
+          else
+            echo "::error::cargo audit 工具失败且无 advisory 输出"
+            exit 1
+          fi
           RAW_IDS=$(grep -o "RUSTSEC-[0-9]\{4\}-[0-9]\{4\}" audit_output.txt | sort | uniq | xargs)
           PR_FORMAT=$(echo $RAW_IDS | sed 's/[^ ]*/`&`/g' | sed 's/ /, /g')
           COMMIT_FORMAT=$(echo $RAW_IDS | awk '{for(i=1;i<=NF;i++) print "* " $i}')
